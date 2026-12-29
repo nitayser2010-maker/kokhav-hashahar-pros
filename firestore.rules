@@ -1,0 +1,115 @@
+rules_version = '2';
+
+// בעלי מקצוע כוכב השחר — חוקי אבטחה
+// מנהל: מסמך config/admin עם שדה uid. נוצר פעם אחת ב-bootstrap
+// (המשתמש המחובר הראשון שיוצר אותו הופך למנהל — לעשות זאת מיד אחרי הפריסה!)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function adminExists() {
+      return exists(/databases/$(database)/documents/config/admin);
+    }
+    function isAdmin() {
+      return isSignedIn() && adminExists() &&
+        get(/databases/$(database)/documents/config/admin).data.uid == request.auth.uid;
+    }
+    function isStr(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    // --- הגדרות / מנהל ---
+    match /config/{docId} {
+      allow read: if true;
+      // bootstrap: רק אם המסמך לא קיים, ורק עם ה-uid של היוצר
+      allow create: if docId == 'admin' && isSignedIn() &&
+        !adminExists() &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['uid', 'email', 'createdAt']);
+      allow update, delete: if isAdmin();
+    }
+
+    // --- בעלי מקצוע שנוספו/אושרו (המאגר הבסיסי מוטמע באתר) ---
+    match /professionals/{proId} {
+      allow read: if true;
+      allow create, update: if isAdmin() &&
+        isStr(request.resource.data.name, 120) &&
+        isStr(request.resource.data.phone, 20) &&
+        request.resource.data.categories is list &&
+        request.resource.data.categories.size() >= 1 &&
+        request.resource.data.categories.size() <= 6;
+      allow delete: if isAdmin();
+    }
+
+    // --- דירוגים ותגובות ציבוריים ---
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isSignedIn() &&
+        request.resource.data.authorKey == request.auth.uid &&
+        request.resource.data.proId is string &&
+        request.resource.data.rating is int &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5 &&
+        isStr(request.resource.data.text, 1000) &&
+        isStr(request.resource.data.displayName, 60) &&
+        request.resource.data.hidden == false &&
+        request.resource.data.deleted == false &&
+        request.resource.data.orderedBadge is bool &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly(
+          ['proId', 'rating', 'text', 'displayName', 'authorKey',
+           'orderedBadge', 'hidden', 'deleted', 'createdAt']);
+      // מחיקה רכה של המחבר (deleted=true) או הסתרה/שחזור/מחיקה של מנהל.
+      // שדות התוכן לא ניתנים לשינוי.
+      allow update: if (isAdmin() ||
+          (isSignedIn() && resource.data.authorKey == request.auth.uid)) &&
+        request.resource.data.proId == resource.data.proId &&
+        request.resource.data.rating == resource.data.rating &&
+        request.resource.data.text == resource.data.text &&
+        request.resource.data.authorKey == resource.data.authorKey &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    // --- דיווחים על תגובות ---
+    match /reviewReports/{reportId} {
+      allow create: if isSignedIn() &&
+        request.resource.data.reporterKey == request.auth.uid &&
+        request.resource.data.reviewId is string &&
+        isStr(request.resource.data.reason, 500) &&
+        request.resource.data.status == 'open' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly(
+          ['reviewId', 'proId', 'reason', 'reporterKey', 'status', 'createdAt']);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // --- הצעות להוספת בעל מקצוע (בלי פרטי שולח) ---
+    match /suggestions/{suggestionId} {
+      allow create: if isSignedIn() &&
+        isStr(request.resource.data.name, 120) &&
+        request.resource.data.name.size() >= 2 &&
+        isStr(request.resource.data.phone, 20) &&
+        isStr(request.resource.data.category, 80) &&
+        isStr(request.resource.data.services, 500) &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly(
+          ['name', 'phone', 'category', 'services', 'status', 'createdAt']);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // --- נתוני משתמש (מועדפים, הזמנות) — רק הבעלים ---
+    match /users/{uid} {
+      allow read, create, update, delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // כל השאר חסום
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
