@@ -4,6 +4,7 @@
   --bg:#ffffff; --radius:12px;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html{color-scheme:light}
 body{margin:0;font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.55}
 a{color:var(--blue);text-decoration:none}
